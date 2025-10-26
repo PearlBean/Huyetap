@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DHT11 Realtime Chart • MQTT (shiftr.io)</title>
+  <style>
+    :root{--card:#111827;--bg:#0b1220;--text:#e5e7eb;--muted:#9ca3af;--accent:#3b82f6}
+    html,body{height:100%}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif}
+    .wrap{max-width:1100px;margin:24px auto;padding:0 16px}
+    h1{font-size:24px;margin:0 0 12px}
+    .card{background:var(--card);border-radius:16px;padding:16px;box-shadow:0 10px 20px rgba(0,0,0,.25);margin:12px 0}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    .row>.card{flex:1 1 260px}
+    label{font-size:12px;color:var(--muted)}
+    .val{font-size:28px;font-weight:700}
+    .muted{color:var(--muted)}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    input,select,button{background:#0f172a;color:var(--text);border:1px solid #1f2937;border-radius:10px;padding:8px 10px}
+    button{cursor:pointer}
+    a{color:var(--accent);text-decoration:none}
+    .badge{display:inline-block;background:#0f172a;padding:4px 8px;border-radius:999px;border:1px solid #1f2937;color:var(--muted);font-size:12px}
+    canvas{width:100% !important;height:360px !important}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>DHT11 Realtime Chart <span class="badge">MQTT over WebSocket · shiftr.io</span></h1>
+
+    <div class="card controls">
+      <div>
+        <label>Instance</label><br>
+        <input id="inst" value="tecute123.cloud.shiftr.io" style="min-width:300px">
+      </div>
+      <div>
+        <label>Username</label><br>
+        <input id="user" value="tecute123">
+      </div>
+      <div>
+        <label>Password</label><br>
+        <input id="pass" type="password" value="Q4c7odRocUcSNXlK">
+      </div>
+      <div>
+        <label>Topic</label><br>
+        <input id="topic" value="sensors/+/state" style="min-width:220px" title="sử dụng + cho wildcard thiết bị">
+      </div>
+      <div>
+        <label>Window</label><br>
+        <select id="win">
+          <option value="600000">10 phút</option>
+          <option value="1800000" selected>30 phút</option>
+          <option value="3600000">1 giờ</option>
+          <option value="21600000">6 giờ</option>
+          <option value="86400000">24 giờ</option>
+        </select>
+      </div>
+      <div>
+        <label>&nbsp;</label><br>
+        <button id="connectBtn">Kết nối</button>
+        <button id="pauseBtn">Tạm dừng</button>
+        <button id="clearBtn">Xoá</button>
+        <button id="exportBtn">Xuất CSV</button>
+      </div>
+      <div class="muted" style="margin-left:auto">WSS:443 · client tự reconnect</div>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <label>Thiết bị</label>
+        <div class="val" id="device">—</div>
+        <div class="muted">Topic cuối: <span id="lastTopic">—</span></div>
+      </div>
+      <div class="card">
+        <label>Nhiệt độ</label>
+        <div class="val"><span id="t">—</span> °C</div>
+        <div class="muted">HeatIndex: <span id="hi">—</span> °C</div>
+      </div>
+      <div class="card">
+        <label>Độ ẩm</label>
+        <div class="val"><span id="h">—</span> %</div>
+        <div class="muted">RSSI: <span id="rssi">—</span> dBm</div>
+      </div>
+      <div class="card">
+        <label>Cập nhật</label>
+        <div class="val" id="ts">—</div>
+        <div class="muted">Trạng thái: <span id="status">disconnected</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <canvas id="chart"></canvas>
+    </div>
+
+    <p class="muted">Mẹo: Nếu dùng instance public để thử, đặt <b>Instance</b> = <code>public.cloud.shiftr.io</code>, user/pass = <code>public/public</code>. Với production, hãy dùng instance riêng & WSS.</p>
+  </div>
+
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script>
+    // ---- UI refs
+    const els = {
+      inst: document.getElementById('inst'),
+      user: document.getElementById('user'),
+      pass: document.getElementById('pass'),
+      topic: document.getElementById('topic'),
+      win: document.getElementById('win'),
+      connectBtn: document.getElementById('connectBtn'),
+      pauseBtn: document.getElementById('pauseBtn'),
+      clearBtn: document.getElementById('clearBtn'),
+      exportBtn: document.getElementById('exportBtn'),
+      device: document.getElementById('device'),
+      lastTopic: document.getElementById('lastTopic'),
+      t: document.getElementById('t'),
+      h: document.getElementById('h'),
+      hi: document.getElementById('hi'),
+      rssi: document.getElementById('rssi'),
+      ts: document.getElementById('ts'),
+      status: document.getElementById('status')
+    };
+
+    // ---- Chart
+    const ctx = document.getElementById('chart');
+    const data = {
+      labels: [],
+      datasets: [
+        {label: 'Temp (°C)', data: [], yAxisID: 'y', borderWidth: 2, tension: .2},
+        {label: 'Humi (%)', data: [], yAxisID: 'y1', borderWidth: 2, tension: .2},
+        {label: 'HeatIndex (°C)', data: [], yAxisID: 'y', borderDash:[6,6], borderWidth: 2, tension: .2}
+      ]
+    };
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data,
+      options: {
+        responsive: true,
+        interaction: {mode:'nearest', intersect:false},
+        plugins: {
+          legend: {labels: {color:'#e5e7eb'}},
+          tooltip: {callbacks:{
+            label: (ctx)=> `${ctx.dataset.label}: ${Number(ctx.parsed.y).toFixed(2)}`
+          }}
+        },
+        scales: {
+          x: {type:'time', time:{unit:'minute'}, ticks:{color:'#9ca3af'}, grid:{color:'rgba(255,255,255,.06)'}},
+          y: {position:'left', ticks:{color:'#9ca3af'}, grid:{color:'rgba(255,255,255,.06)'}},
+          y1:{position:'right', ticks:{color:'#9ca3af'}, grid:{drawOnChartArea:false, color:'rgba(255,255,255,.06)'}}
+        }
+      }
+    });
+
+    // Load time scale adapter
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3';
+    document.head.appendChild(s);
+
+    let client = null;
+    let paused = false;
+    let windowMs = Number(els.win.value);
+
+    function setStatus(txt){ els.status.textContent = txt; }
+
+    function connect(){
+      disconnect();
+      const url = `wss://${els.inst.value.trim()}`;
+      const options = { username: els.user.value.trim(), password: els.pass.value.trim(), reconnectPeriod: 2000, keepalive: 60, clean: true };
+      client = mqtt.connect(url, options);
+
+      client.on('connect', () => {
+        setStatus('connected');
+        client.subscribe(els.topic.value.trim());
+      });
+      client.on('reconnect', () => setStatus('reconnecting...'));
+      client.on('close', () => setStatus('disconnected'));
+      client.on('error', (e) => console.error(e));
+
+      client.on('message', (topic, payload) => {
+        if (paused) return;
+        let obj; try{ obj = JSON.parse(payload.toString()); } catch { return; }
+        const now = Date.now();
+        const dev = topic.split('/')[1] || 'unknown';
+        els.device.textContent = dev;
+        els.lastTopic.textContent = topic;
+        if (typeof obj.temp === 'number') els.t.textContent = obj.temp.toFixed(2);
+        if (typeof obj.humi === 'number') els.h.textContent = obj.humi.toFixed(2);
+        if (typeof obj.heatIndex === 'number') els.hi.textContent = obj.heatIndex.toFixed(2);
+        if (typeof obj.rssi !== 'undefined') els.rssi.textContent = obj.rssi;
+        els.ts.textContent = new Date(now).toLocaleString();
+
+        pushPoint(now, obj);
+      });
+    }
+
+    function disconnect(){ if (client){ try{ client.end(true); }catch{} client=null; } }
+
+    function pushPoint(ts, obj){
+      data.labels.push(ts);
+      data.datasets[0].data.push(obj.temp ?? null);
+      data.datasets[1].data.push(obj.humi ?? null);
+      data.datasets[2].data.push(obj.heatIndex ?? null);
+      trimWindow(ts);
+      chart.update('none');
+    }
+
+    function trimWindow(now){
+      windowMs = Number(els.win.value);
+      // keep only points within [now - windowMs, now]
+      while (data.labels.length && (now - data.labels[0]) > windowMs){
+        data.labels.shift();
+        for (const ds of data.datasets) ds.data.shift();
+      }
+    }
+
+    els.connectBtn.onclick = connect;
+    els.pauseBtn.onclick = () => { paused = !paused; els.pauseBtn.textContent = paused ? 'Tiếp tục' : 'Tạm dừng'; };
+    els.clearBtn.onclick = () => { data.labels.length=0; data.datasets.forEach(d=>d.data.length=0); chart.update(); };
+    els.exportBtn.onclick = () => {
+      const rows = ['timestamp,temp,humi,heatIndex'];
+      for (let i=0;i<data.labels.length;i++){
+        const t = new Date(data.labels[i]).toISOString();
+        const a = [t, data.datasets[0].data[i], data.datasets[1].data[i], data.datasets[2].data[i]]
+          .map(v => (v==null?'' : Number(v).toFixed(2)));
+        rows.push(a.join(','));
+      }
+      const blob = new Blob([rows.join('\n')], {type:'text/csv'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'dht11_timeseries.csv'; a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    // Auto-connect on load if user kept defaults (helpful for quick test on public instance)
+    // connect();
+  </script>
+</body>
+</html>

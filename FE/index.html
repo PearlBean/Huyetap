@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DHT Monitor</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>DHT11/22 Dashboard</h1>
+    <div class="row">
+      <label>API Base:</label>
+      <input id="apiBase" type="text" placeholder="http://192.168.1.20:3000" />
+      <label>API Key:</label>
+      <input id="apiKey" type="password" placeholder="supersecretkey123" />
+      <button id="saveCfg">Lưu</button>
+    </div>
+    <div class="row">
+      <label>Thiết bị:</label>
+      <select id="deviceSelect">
+        <option value="esp32-lab">esp32-lab</option>
+      </select>
+
+      <label>Khoảng thời gian:</label>
+      <select id="rangeSelect">
+        <option value="60">1 giờ</option>
+        <option value="180">3 giờ</option>
+        <option value="720">12 giờ</option>
+        <option value="1440" selected>24 giờ</option>
+        <option value="4320">3 ngày</option>
+        <option value="10080">7 ngày</option>
+      </select>
+
+      <label>Downsample:</label>
+      <select id="downSelect">
+        <option value="1">x1 (chi tiết)</option>
+        <option value="2" selected>x2</option>
+        <option value="4">x4</option>
+        <option value="8">x8</option>
+      </select>
+
+      <button id="refreshBtn">Làm mới</button>
+      <label class="chk">
+        <input id="autoRefresh" type="checkbox" checked />
+        Tự làm mới mỗi 10s
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Nhiệt độ (°C)</h2>
+      <canvas id="tempChart"></canvas>
+    </section>
+
+    <section class="card">
+      <h2>Độ ẩm (%)</h2>
+      <canvas id="humChart"></canvas>
+    </section>
+
+    <section class="card grid2">
+      <div>
+        <h3>Hiện tại</h3>
+        <div id="nowValues" class="now"></div>
+      </div>
+      <div>
+        <h3>Thống kê phạm vi</h3>
+        <div id="stats" class="now"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <small>Made for ESP32 + MongoDB</small>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
